@@ -148,6 +148,22 @@
               </span>
             </span>
           </button>
+
+          <!-- Context Monitor Toggle -->
+          <button
+            type="button"
+            class="icon-btn"
+            id="contextMonitorToggleBtn"
+            aria-label="Toggle context monitor"
+            aria-expanded="true"
+            aria-controls="contextMonitor"
+            title="Toggle context monitor"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="18" height="18" x="3" y="3" rx="2" />
+              <path d="M15 3v18" />
+            </svg>
+          </button>
         </div>
       </header>
 
@@ -193,6 +209,115 @@
         </form>
       </footer>
     </div>
+
+    <!-- Mobile Context Monitor Backdrop -->
+    <div class="monitor-backdrop" id="monitorBackdrop" aria-hidden="true"></div>
+
+    <!-- Collapsible Right-Side Context Usage Monitor -->
+    <aside class="context-monitor" id="contextMonitor" aria-label="Context Monitor">
+      <div class="monitor-header">
+        <span class="monitor-title">Context Monitor</span>
+        <button
+          type="button"
+          class="icon-btn monitor-close-btn"
+          id="contextMonitorCloseBtn"
+          aria-label="Close context monitor"
+          title="Close context monitor"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="monitor-body">
+        <!-- Context Utilization -->
+        <section class="monitor-section" aria-labelledby="cmUtilHeading">
+          <div class="monitor-section-top">
+            <h2 id="cmUtilHeading" class="monitor-label">Utilization</h2>
+            <span class="monitor-badge" id="cmStatusBadge" data-status="waiting">Waiting</span>
+          </div>
+
+          <div class="monitor-primary-row">
+            <span class="monitor-used-value" id="cmUsedTokens">—</span>
+            <span class="monitor-capacity-value" id="cmCapacityInline">/ 4,096 tokens</span>
+          </div>
+
+          <div
+            class="monitor-progress-track"
+            role="progressbar"
+            aria-label="Context window utilization"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+            id="cmProgressBar"
+          >
+            <div class="monitor-progress-fill" id="cmProgressFill"></div>
+          </div>
+
+          <div class="monitor-stats-row">
+            <span>Remaining: <strong id="cmRemainingTokens">4,096</strong></span>
+            <span id="cmPercentValue">0%</span>
+          </div>
+
+          <p class="monitor-caption" id="cmCaption">
+            Waiting for first response from Ollama.
+          </p>
+        </section>
+
+        <!-- Token Breakdown -->
+        <section class="monitor-section" aria-labelledby="cmBreakdownHeading">
+          <h2 id="cmBreakdownHeading" class="monitor-label">Token Breakdown</h2>
+
+          <div class="monitor-empty-note" id="cmEmptyNote">
+            Waiting for first response
+          </div>
+
+          <dl class="monitor-list" id="cmBreakdownList">
+            <div class="monitor-row">
+              <dt>Actual input</dt>
+              <dd id="cmActualInput">—</dd>
+            </div>
+            <div class="monitor-row">
+              <dt>Actual output</dt>
+              <dd id="cmActualOutput">—</dd>
+            </div>
+            <div class="monitor-row">
+              <dt>Next input (est.)</dt>
+              <dd id="cmEstimatedInput">—</dd>
+            </div>
+            <div class="monitor-row">
+              <dt>Last req. capacity</dt>
+              <dd id="cmLastCapacity">—</dd>
+            </div>
+          </dl>
+
+          <p class="monitor-footnote">
+            Estimates use a ~4 chars/token heuristic and are approximate.
+          </p>
+        </section>
+
+        <!-- Model Info -->
+        <section class="monitor-section" aria-labelledby="cmModelHeading">
+          <h2 id="cmModelHeading" class="monitor-label">Model</h2>
+          <dl class="monitor-list">
+            <div class="monitor-row">
+              <dt>Name</dt>
+              <dd id="cmModelName">gemma3:1b</dd>
+            </div>
+            <div class="monitor-row">
+              <dt>Configured ctx</dt>
+              <dd id="cmConfiguredCtx">4,096</dd>
+            </div>
+            <div class="monitor-row">
+              <dt>Usage source</dt>
+              <dd id="cmUsageStatus">Waiting</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+    </aside>
   </div>
 
   <!-- Settings Dialog -->

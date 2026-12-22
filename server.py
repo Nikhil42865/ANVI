@@ -21,7 +21,80 @@ import ollama
 HOST = os.environ.get("CHAT_HOST", "127.0.0.1")
 PORT = int(os.environ.get("CHAT_PORT", "8000"))
 DEFAULT_MODEL = os.environ.get("OLLAMA_MODEL", "gemma3:1b")
+FALLBACK_NUM_CTX = 4096
+FALLBACK_NUM_PREDICT = 512
 BASE_DIR = Path(__file__).resolve().parent
+
+USAGE_FIELDS = (
+    "prompt_eval_count",
+    "eval_count",
+    "prompt_eval_duration",
+    "eval_duration",
+    "total_duration",
+)
+
+
+def _load_num_ctx() -> int:
+    """Read and validate OLLAMA_NUM_CTX from the environment."""
+    raw = os.environ.get("OLLAMA_NUM_CTX")
+    if raw is None or raw.strip() == "":
+        return FALLBACK_NUM_CTX
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        print(
+            f"[Config Warning] Invalid OLLAMA_NUM_CTX={raw!r}; "
+            f"expected a positive integer. Falling back to {FALLBACK_NUM_CTX}."
+        )
+        return FALLBACK_NUM_CTX
+    if value <= 0:
+        print(
+            f"[Config Warning] Invalid OLLAMA_NUM_CTX={value}; "
+            f"must be > 0. Falling back to {FALLBACK_NUM_CTX}."
+        )
+        return FALLBACK_NUM_CTX
+    return value
+
+
+def _extract_field(chunk: Any, key: str) -> Any:
+    """Safely read a field from either a dict or an Ollama response object."""
+    if isinstance(chunk, dict):
+        return chunk.get(key)
+    return getattr(chunk, key, None)
+
+
+def _load_num_predict(num_ctx: int) -> int:
+    """Read and validate OLLAMA_NUM_PREDICT, ensuring it stays safely below num_ctx."""
+    safe_default = min(FALLBACK_NUM_PREDICT, max(1, num_ctx // 4))
+    raw = os.environ.get("OLLAMA_NUM_PREDICT")
+    if raw is None or raw.strip() == "":
+        return safe_default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        print(
+            f"[Config Warning] Invalid OLLAMA_NUM_PREDICT={raw!r}; "
+            f"expected a positive integer. Falling back to {safe_default}."
+        )
+        return safe_default
+    if value <= 0:
+        print(
+            f"[Config Warning] Invalid OLLAMA_NUM_PREDICT={value}; "
+            f"must be > 0. Falling back to {safe_default}."
+        )
+        return safe_default
+    max_predict = max(1, num_ctx // 2)
+    if value > max_predict:
+        print(
+            f"[Config Warning] OLLAMA_NUM_PREDICT={value} exceeds half of num_ctx={num_ctx}; "
+            f"clamping to {max_predict}."
+        )
+        return max_predict
+    return value
+
+
+DEFAULT_NUM_CTX = _load_num_ctx()
+DEFAULT_NUM_PREDICT = _load_num_predict(DEFAULT_NUM_CTX)
 
 
 class ChatbotHandler(SimpleHTTPRequestHandler):
@@ -40,7 +113,14 @@ class ChatbotHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.path == "/api/health":
-            self._send_json({"ok": True, "model": DEFAULT_MODEL})
+            self._send_json(
+                {
+                    "status": "ok",
+                    "model": DEFAULT_MODEL,
+                    "num_ctx": DEFAULT_NUM_CTX,
+                    "num_predict": DEFAULT_NUM_PREDICT,
+                }
+            )
             return
         if self.path == "/":
             self.path = "/index.html"
@@ -88,6 +168,10 @@ class ChatbotHandler(SimpleHTTPRequestHandler):
             stream = ollama.chat(
                 model=model,
                 messages=clean_messages,
+                options={
+                    "num_ctx": DEFAULT_NUM_CTX,
+                    "num_predict": DEFAULT_NUM_PREDICT,
+                },
                 stream=True,
             )
         except Exception as exc:
@@ -107,6 +191,8 @@ class ChatbotHandler(SimpleHTTPRequestHandler):
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
 
+        usage_metrics: dict[str, Any] = {}
+
         try:
             for chunk in stream:
                 piece = ""
@@ -121,7 +207,18 @@ class ChatbotHandler(SimpleHTTPRequestHandler):
                     self.wfile.write(line.encode("utf-8"))
                     self.wfile.flush()
 
-            done_line = json.dumps({"done": True}) + "\n"
+                if _extract_field(chunk, "done"):
+                    for field in USAGE_FIELDS:
+                        val = _extract_field(chunk, field)
+                        if val is not None:
+                            usage_metrics[field] = val
+
+            done_payload: dict[str, Any] = {
+                "done": True,
+                "num_ctx": DEFAULT_NUM_CTX,
+            }
+            done_payload.update(usage_metrics)
+            done_line = json.dumps(done_payload) + "\n"
             self.wfile.write(done_line.encode("utf-8"))
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
@@ -138,7 +235,10 @@ class ChatbotHandler(SimpleHTTPRequestHandler):
 
 def main() -> None:
     server = ThreadingHTTPServer((HOST, PORT), ChatbotHandler)
-    print(f"AI_Chatbot server running at http://{HOST}:{PORT} (model: {DEFAULT_MODEL})")
+    print(
+        f"AI_Chatbot server running at http://{HOST}:{PORT} "
+        f"(model: {DEFAULT_MODEL}, num_ctx: {DEFAULT_NUM_CTX}, num_predict: {DEFAULT_NUM_PREDICT})"
+    )
     try:
         server.serve_forever()
     except KeyboardInterrupt:

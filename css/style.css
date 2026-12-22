@@ -10,6 +10,7 @@
 
   /* Fluid sizing & layout */
   --sidebar-width: 240px;
+  --monitor-width: 268px;
   --header-height: 56px;
   --chat-max-width: 768px;
   --chat-font-size: 0.96875rem;
@@ -1093,6 +1094,281 @@ button {
 
 .danger-btn:active {
   transform: scale(0.96);
+}
+
+/* ==========================================================================
+   Right-Side Context Usage Monitor
+   ========================================================================== */
+
+.monitor-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background-color: var(--bg-backdrop);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-med) var(--ease-out-expo);
+}
+
+.context-monitor {
+  position: relative;
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  width: var(--monitor-width);
+  min-width: var(--monitor-width);
+  height: 100%;
+  background-color: var(--bg-sidebar);
+  border-left: 1px solid var(--border-subtle);
+  transform: translate3d(0, 0, 0);
+  transition: transform var(--dur-med) var(--ease-out-expo),
+    margin-right var(--dur-med) var(--ease-out-expo);
+  will-change: transform;
+  overflow: hidden;
+}
+
+.app-shell.monitor-collapsed .context-monitor {
+  transform: translate3d(100%, 0, 0);
+  margin-right: calc(var(--monitor-width) * -1);
+  pointer-events: none;
+}
+
+.monitor-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--header-height);
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.monitor-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.monitor-close-btn {
+  width: 30px;
+  height: 30px;
+}
+
+.monitor-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 16px 20px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+.monitor-body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.monitor-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.monitor-body::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: var(--radius-full);
+}
+
+.monitor-section {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.monitor-section:last-child {
+  border-bottom: 0;
+}
+
+.monitor-section-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.monitor-label {
+  margin: 0 0 10px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.monitor-section-top .monitor-label {
+  margin-bottom: 0;
+}
+
+.monitor-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  font-size: 0.7rem;
+  font-weight: 600;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+}
+
+.monitor-badge[data-status="actual"] {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.monitor-badge[data-status="estimated"] {
+  color: var(--text-secondary);
+  border-style: dashed;
+}
+
+.monitor-primary-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.monitor-used-value {
+  font-size: 1.35rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.monitor-capacity-value {
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.monitor-progress-track {
+  position: relative;
+  width: 100%;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.monitor-progress-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-full);
+  background-color: var(--text-primary);
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform var(--dur-med) var(--ease-out-expo),
+    background-color var(--dur-fast) var(--ease-out-expo);
+  will-change: transform;
+}
+
+.monitor-progress-fill[data-level="warn"] {
+  background-color: #d97706;
+}
+
+.monitor-progress-fill[data-level="high"] {
+  background-color: #dc2626;
+}
+
+.monitor-stats-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.monitor-stats-row strong {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.monitor-caption,
+.monitor-footnote {
+  margin: 8px 0 0;
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.monitor-empty-note {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.monitor-empty-note.is-hidden {
+  display: none;
+}
+
+.monitor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+
+.monitor-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.82rem;
+}
+
+.monitor-row dt {
+  color: var(--text-secondary);
+}
+
+.monitor-row dd {
+  margin: 0;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  text-align: right;
+}
+
+/* ==========================================================================
+   Responsive Right-Side Context Monitor Drawer (<= 1024px)
+   ========================================================================== */
+
+@media (max-width: 1024px) {
+  .context-monitor {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    margin-right: 0 !important;
+    transform: translate3d(100%, 0, 0);
+    pointer-events: none;
+  }
+
+  .app-shell.monitor-mobile-open .context-monitor {
+    transform: translate3d(0, 0, 0);
+    pointer-events: auto;
+  }
+
+  .app-shell.monitor-mobile-open .monitor-backdrop {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 /* ==========================================================================
