@@ -64,6 +64,26 @@
         <button
           type="button"
           class="sidebar-action-btn"
+          id="memoryBtn"
+          aria-haspopup="dialog"
+          aria-controls="memoryDialog"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 18V5" />
+            <path d="M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4" />
+            <path d="M17.707 6.294A3 3 0 1 0 12 5a3 3 0 1 0-5.707 1.294" />
+            <path d="M17.996 5.125a4 4 0 0 1 2.526 5.77" />
+            <path d="M18 18a4 4 0 0 0 2-7.465" />
+            <path d="M19.967 17.482a4 4 0 1 1-7.967.517 4 4 0 1 1-7.967-.517" />
+            <path d="M6 18a4 4 0 0 1-2-7.465" />
+            <path d="M6.004 5.125a4 4 0 0 0-2.526 5.77" />
+          </svg>
+          <span>Memory</span>
+        </button>
+
+        <button
+          type="button"
+          class="sidebar-action-btn"
           id="settingsBtn"
           aria-haspopup="dialog"
           aria-controls="settingsDialog"
@@ -316,6 +336,86 @@
             </div>
           </dl>
         </section>
+
+        <!-- Observational Diagnostics (collapsed by default; zero extra AI calls) -->
+        <section class="monitor-section monitor-diagnostics-section">
+          <details class="monitor-details" id="cmDiagnosticsDetails">
+            <summary class="monitor-details-summary">Diagnostics</summary>
+            <div class="monitor-diagnostics-body">
+              <dl class="monitor-list">
+                <div class="monitor-row">
+                  <dt>Freshness</dt>
+                  <dd id="diagFreshness">no_data</dd>
+                </div>
+                <div class="monitor-row">
+                  <dt>Validation</dt>
+                  <dd id="diagValidation">UNAVAILABLE</dd>
+                </div>
+                <div class="monitor-row">
+                  <dt>Tier</dt>
+                  <dd id="diagTier">—</dd>
+                </div>
+                <div class="monitor-row">
+                  <dt>Safe input budget</dt>
+                  <dd id="diagSafeBudget">—</dd>
+                </div>
+                <div class="monitor-row">
+                  <dt>Reserve / margin</dt>
+                  <dd id="diagReserveMargin">—</dd>
+                </div>
+                <div class="monitor-row">
+                  <dt>Safety factor</dt>
+                  <dd id="diagSafetyFactor">—</dd>
+                </div>
+                <div class="monitor-row">
+                  <dt>Raw / adj. est.</dt>
+                  <dd id="diagRawAdjEst">—</dd>
+                </div>
+                <div class="monitor-row">
+                  <dt>Recent / archived</dt>
+                  <dd id="diagRecentArchived">—</dd>
+                </div>
+                <div class="monitor-row">
+                  <dt>Personal injected</dt>
+                  <dd id="diagPersonalInjected">—</dd>
+                </div>
+                <div class="monitor-row">
+                  <dt>Conv. injected</dt>
+                  <dd id="diagConvInjected">—</dd>
+                </div>
+                <div class="monitor-row">
+                  <dt>Archived src</dt>
+                  <dd id="diagArchivedSrc">—</dd>
+                </div>
+                <div class="monitor-row">
+                  <dt>Summary</dt>
+                  <dd id="diagSummaryStatus">—</dd>
+                </div>
+                <div class="monitor-row">
+                  <dt>Finish reason</dt>
+                  <dd id="diagDoneReason">—</dd>
+                </div>
+                <div class="monitor-row">
+                  <dt>Actual / est. ratio</dt>
+                  <dd id="diagRatio">—</dd>
+                </div>
+                <div class="monitor-row">
+                  <dt>Global personal</dt>
+                  <dd id="diagGlobalPersonal">—</dd>
+                </div>
+                <div class="monitor-row">
+                  <dt>Last summary</dt>
+                  <dd id="diagLastSummary">—</dd>
+                </div>
+                <div class="monitor-row">
+                  <dt>Last extraction</dt>
+                  <dd id="diagLastExtraction">—</dd>
+                </div>
+              </dl>
+              <p class="monitor-footnote" id="diagRejectionCounts"></p>
+            </div>
+          </details>
+        </section>
       </div>
     </aside>
   </div>
@@ -391,6 +491,93 @@
           </div>
           <button type="button" class="danger-btn" id="clearChatBtn">Clear</button>
         </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Memory Management Dialog -->
+  <dialog class="settings-dialog memory-dialog" id="memoryDialog" aria-labelledby="memoryTitle">
+    <div class="settings-card memory-card">
+      <div class="settings-header">
+        <h2 id="memoryTitle" class="settings-title">Memory</h2>
+        <button
+          type="button"
+          class="icon-btn"
+          id="closeMemoryBtn"
+          aria-label="Close memory manager"
+          title="Close"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="memory-tabs" role="tablist" aria-label="Memory scope">
+        <button
+          type="button"
+          class="memory-tab is-active"
+          id="memoryTabPersonal"
+          role="tab"
+          aria-selected="true"
+          data-memory-tab="personal"
+        >
+          Personal Memory
+        </button>
+        <button
+          type="button"
+          class="memory-tab"
+          id="memoryTabConversation"
+          role="tab"
+          aria-selected="false"
+          data-memory-tab="conversation"
+        >
+          Conversation Memory
+        </button>
+      </div>
+
+      <div class="memory-toolbar">
+        <input
+          type="search"
+          id="memorySearchInput"
+          class="memory-search-input"
+          placeholder="Search memories..."
+          aria-label="Search memories"
+        />
+        <select id="memoryStatusFilter" class="memory-select" aria-label="Filter by status">
+          <option value="all">All statuses</option>
+          <option value="active">Active</option>
+          <option value="superseded">Superseded</option>
+          <option value="uncertain">Uncertain</option>
+        </select>
+        <button
+          type="button"
+          class="danger-btn memory-clear-btn"
+          id="clearPersonalMemoriesBtn"
+          title="Delete all personal memories"
+        >
+          Clear all
+        </button>
+      </div>
+
+      <div class="memory-list" id="memoryList" role="region" aria-live="polite"></div>
+
+      <div class="memory-footer">
+        <div class="memory-backfill-row" id="memoryBackfillRow">
+          <button
+            type="button"
+            class="memory-small-btn"
+            id="backfillMemoriesBtn"
+            title="Scan existing conversations for personal memories"
+          >
+            Scan history
+          </button>
+          <span class="memory-backfill-status" id="backfillStatusText" aria-live="polite"></span>
+        </div>
+        <p class="memory-footer-note">
+          Editing or deleting a memory never modifies original conversation messages.
+        </p>
       </div>
     </div>
   </dialog>
