@@ -1657,15 +1657,18 @@ ${glowFrames}
     'or', 'because', 'as', 'until', 'while', 'what', 'which', 'who', 'whom',
     'this', 'that', 'these', 'those', 'am', 'i', 'me', 'my', 'myself', 'we',
     'our', 'you', 'your', 'it', 'its', 'they', 'them', 'their', 'tell', 'please',
-    'give', 'show', 'explain', 'installed', 'used', 'using', 'using',
+    'give', 'show', 'explain', 'installed', 'used', 'using',
   ]);
 
   // Small controlled domain alias groups (expand only from real missed-query tests)
+  // Feature 5A-2: Separated RAM vs. VRAM, removed 'gb', and separated generic device
+  // nouns so hardware attribute queries do not pull unrelated laptop specs.
   const MEMORY_SYNONYM_GROUPS = [
-    ['gpu', 'graphics', 'graphic', 'video', 'radeon', 'nvidia', 'vram', 'rx6500m', '6500m'],
-    ['ram', 'memory', 'gb'],
-    ['cpu', 'processor', 'ryzen', 'intel', 'core'],
-    ['laptop', 'computer', 'machine', 'pc', 'device', 'hardware', 'notebook'],
+    ['gpu', 'graphics', 'graphic', 'video', 'radeon', 'nvidia', 'rx6500m', '6500m'],
+    ['vram'],
+    ['ram', 'ddr4', 'ddr5'],
+    ['cpu', 'processor', 'ryzen', 'intel', '5600h'],
+    ['storage', 'ssd', 'nvme', 'hdd'],
     ['name', 'identity', 'called'],
     ['skill', 'technology', 'tech', 'stack', 'language', 'framework', 'know'],
     ['learn', 'learning', 'study', 'studying', 'course', 'practice'],
@@ -1674,9 +1677,69 @@ ${glowFrames}
     ['education', 'college', 'university', 'degree', 'student', 'school'],
     ['city', 'location', 'live', 'from', 'based'],
     ['auth', 'authentication', 'login', 'signin', 'jwt', 'session'],
-    ['db', 'database', 'storage', 'sqlite', 'localstorage', 'mongodb', 'persist', 'persistence'],
+    ['db', 'database', 'sqlite', 'localstorage', 'mongodb', 'persist', 'persistence'],
     ['deploy', 'deployment', 'host', 'hosting', 'server', 'backend'],
   ];
+
+  // Specific hardware concepts detected phrase-first before single-token matching
+  const HARDWARE_CONCEPT_RULES = [
+    {
+      concept: 'vram',
+      attributes: new Set(['vram', 'graphics_memory', 'video_memory']),
+      pattern: /\b(vram|graphics?\s+memory|video\s+memory|gpu\s+memory)\b/i,
+    },
+    {
+      concept: 'ram',
+      attributes: new Set(['ram', 'ram_size', 'system_memory']),
+      pattern: /\b(ram|system\s+memory|main\s+memory|ddr[45])\b/i,
+    },
+    {
+      concept: 'gpu',
+      attributes: new Set(['gpu', 'graphics_card', 'graphics_processor']),
+      pattern: /\b(gpu|graphics?\s+card|graphics?\s+processor|video\s+card|radeon|nvidia|rx\s*6500m)\b/i,
+    },
+    {
+      concept: 'cpu',
+      attributes: new Set(['cpu', 'processor']),
+      pattern: /\b(cpu|processor|ryzen|intel\s+core|5600h)\b/i,
+    },
+    {
+      concept: 'storage',
+      attributes: new Set(['storage', 'ssd', 'hdd', 'disk']),
+      pattern: /\b(ssd|nvme|hdd|hard\s+drive|storage\s+capacity|disk\s+space)\b/i,
+    },
+  ];
+  const ALL_HARDWARE_ATTRIBUTES = new Set([
+    'vram', 'graphics_memory', 'video_memory',
+    'ram', 'ram_size', 'system_memory',
+    'gpu', 'graphics_card', 'graphics_processor',
+    'cpu', 'processor',
+    'storage', 'ssd', 'hdd', 'disk',
+  ]);
+
+  function escapeRegExp(str) {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function hasWholeWordPhrase(haystack, phrase) {
+    if (!haystack || !phrase) return false;
+    const re = new RegExp(`(?:^|\\s)${escapeRegExp(phrase)}(?:\\s|$)`);
+    return re.test(haystack);
+  }
+
+  function detectHardwareConcepts(queryNorm) {
+    const matched = new Set();
+    let remaining = queryNorm;
+    // Strip matched compound phrases so e.g. "graphics processor" does not also trigger cpu
+    for (const rule of HARDWARE_CONCEPT_RULES) {
+      const m = remaining.match(rule.pattern);
+      if (m) {
+        matched.add(rule.concept);
+        remaining = remaining.replace(new RegExp(escapeRegExp(m[0]), 'gi'), ' ');
+      }
+    }
+    return matched;
+  }
 
   const SYNONYM_LOOKUP = new Map();
   for (const group of MEMORY_SYNONYM_GROUPS) {
@@ -1735,12 +1798,94 @@ ${glowFrames}
 
   function isPersonalQuery(query) {
     if (typeof query !== 'string') return false;
-    return /\b(who am i|my name|my laptop|my pc|my gpu|graphics card|my ram|my cpu|my processor|my hardware|my skill|what do i know|my tech|technologies|learning|my goal|career|my education|my city|where am i from|my preference)\b/i.test(
+    return /\b(who am i|my name|my laptop|which laptop|what laptop|my pc|what pc|my gpu|what gpu|which gpu|graphics card|graphics processor|graphics memory|video memory|my vram|how much vram|my ram|how much ram|how much memory|system memory|my cpu|what cpu|what processor|my processor|my hardware|my storage|my ssd|my skill|what do i know|my tech|technologies|learning|my goal|career|my education|my city|where am i from|my preference)\b/i.test(
       query
     );
   }
 
-  function scoreMemoryItem(item, queryNorm, directTokens, aliasTokens) {
+  /**
+   * Feature 5A-4: Lightweight 1-turn follow-up pronoun disambiguation.
+   * Looks back strictly 1 user turn ONLY when the current query has an ambiguous
+   * pronoun ("it", "its", "this one", "that one") and no explicit entity.
+   * Never guesses when 0 or 2+ conflicting referents exist.
+   */
+  function resolveFollowUpQuery(activeQuery, orderedMessages) {
+    if (typeof activeQuery !== 'string' || !activeQuery.trim()) {
+      return { query: activeQuery, ambiguous: false, resolvedReferent: null };
+    }
+
+    const hasPronoun = /\b(it|its|this one|that one)\b/i.test(activeQuery);
+    if (!hasPronoun) {
+      return { query: activeQuery, ambiguous: false, resolvedReferent: null };
+    }
+
+    const hasExplicitEntity =
+      /\b(laptop|computer|pc|notebook|victus|desktop|gpu|graphics?\s+card|graphics?\s+processor|radeon|nvidia|rx\s*6500m|cpu|processor|ryzen|intel|ssd|nvme|hdd|storage|phone)\b/i.test(
+        activeQuery
+      );
+    if (hasExplicitEntity) {
+      return { query: activeQuery, ambiguous: false, resolvedReferent: null };
+    }
+
+    // Find the immediately preceding user message (skipping the current query itself)
+    let currentUserIdx = -1;
+    for (let i = orderedMessages.length - 1; i >= 0; i--) {
+      if (orderedMessages[i].role === 'user') {
+        currentUserIdx = i;
+        break;
+      }
+    }
+
+    let prevUserContent = '';
+    if (currentUserIdx > 0) {
+      for (let i = currentUserIdx - 1; i >= 0; i--) {
+        if (orderedMessages[i].role === 'user') {
+          prevUserContent = orderedMessages[i].content || '';
+          break;
+        }
+      }
+    }
+    if (!prevUserContent) {
+      return { query: activeQuery, ambiguous: true, resolvedReferent: null };
+    }
+
+    const foundReferents = [];
+    if (/\b(gpu|graphics?\s+card|graphics?\s+processor|video\s+card|radeon|nvidia|rx\s*6500m|vram)\b/i.test(prevUserContent)) {
+      foundReferents.push('gpu');
+    }
+    if (/\b(laptop|computer|pc|notebook|victus|desktop)\b/i.test(prevUserContent)) {
+      foundReferents.push('laptop');
+    }
+    if (/\b(cpu|processor|ryzen|intel\s+core|5600h)\b/i.test(prevUserContent)) {
+      foundReferents.push('cpu');
+    }
+    if (/\b(ssd|nvme|hdd|hard\s+drive)\b/i.test(prevUserContent)) {
+      foundReferents.push('storage');
+    }
+
+    // Strictly refuse to guess when 0 or 2+ referents are mentioned
+    if (foundReferents.length !== 1) {
+      return { query: activeQuery, ambiguous: true, resolvedReferent: null };
+    }
+
+    const referent = foundReferents[0];
+    let resolvedQuery = `${activeQuery} ${referent}`;
+    if (/\bmemory\b/i.test(activeQuery)) {
+      if (referent === 'gpu') {
+        resolvedQuery = `${activeQuery} graphics memory vram`;
+      } else if (referent === 'laptop') {
+        resolvedQuery = `${activeQuery} system memory ram`;
+      }
+    }
+
+    return {
+      query: resolvedQuery,
+      ambiguous: false,
+      resolvedReferent: referent,
+    };
+  }
+
+  function scoreMemoryItem(item, queryNorm, directTokens, aliasTokens, queryConcepts = new Set()) {
     if (!item || item.status !== 'active') return 0;
 
     let score = 0;
@@ -1750,6 +1895,19 @@ ${glowFrames}
     const entityNorm = normalizeMemoryText(item.entity || '');
     const categoryNorm = normalizeMemoryText(item.category || '');
 
+    // Feature 5A-2: Phrase-first hardware concept guard prevents RAM/VRAM/SSD bleed
+    if (queryConcepts.size > 0 && attributeNorm && ALL_HARDWARE_ATTRIBUTES.has(attributeNorm)) {
+      let matchesConcept = false;
+      for (const rule of HARDWARE_CONCEPT_RULES) {
+        if (queryConcepts.has(rule.concept) && rule.attributes.has(attributeNorm)) {
+          matchesConcept = true;
+          score += 4.0;
+          break;
+        }
+      }
+      if (!matchesConcept) return 0;
+    }
+
     const itemTokens = new Set([
       ...tokenizeForRetrieval(contentNorm),
       ...tokenizeForRetrieval(subjectNorm),
@@ -1758,10 +1916,10 @@ ${glowFrames}
       ...tokenizeForRetrieval(categoryNorm),
     ]);
 
-    // 1. Exact phrase / attribute / subject match
-    if (attributeNorm && queryNorm.includes(attributeNorm)) score += 3.5;
-    if (subjectNorm && queryNorm.includes(subjectNorm)) score += 3.0;
-    if (entityNorm && queryNorm.includes(entityNorm)) score += 2.0;
+    // 1. Whole-word phrase / attribute / subject match (avoids short-substring false positives)
+    if (attributeNorm && hasWholeWordPhrase(queryNorm, attributeNorm)) score += 3.5;
+    if (subjectNorm && hasWholeWordPhrase(queryNorm, subjectNorm)) score += 3.0;
+    if (entityNorm && hasWholeWordPhrase(queryNorm, entityNorm)) score += 2.0;
 
     // 2. Direct token overlap
     let directHits = 0;
@@ -1811,12 +1969,13 @@ ${glowFrames}
     }
 
     const queryNorm = normalizeMemoryText(query);
+    const queryConcepts = detectHardwareConcepts(queryNorm);
     const { direct, aliases } = expandQueryTokens(tokenizeForRetrieval(query));
-    if (direct.size === 0 && aliases.size === 0) return [];
+    if (direct.size === 0 && aliases.size === 0 && queryConcepts.size === 0) return [];
 
     const scored = [];
     for (const item of pool) {
-      const score = scoreMemoryItem(item, queryNorm, direct, aliases);
+      const score = scoreMemoryItem(item, queryNorm, direct, aliases, queryConcepts);
       if (score >= minScore) {
         scored.push({ item, score });
       }
@@ -1827,11 +1986,10 @@ ${glowFrames}
   }
 
   function retrievePersonalMemory(query, maxResults = 5) {
-    const personalBoost = isPersonalQuery(query);
-    if (!personalBoost && tokenizeForRetrieval(query).length === 0) return [];
+    if (!isPersonalQuery(query) && tokenizeForRetrieval(query).length === 0) return [];
     return retrieve(query, 'personal', {
       maxResults,
-      minScore: personalBoost ? 1.4 : MIN_RETRIEVAL_SCORE,
+      minScore: MIN_RETRIEVAL_SCORE,
     });
   }
 
@@ -1899,6 +2057,62 @@ ${glowFrames}
    * - Keeps summary as UNVERIFIED secondary context (skipped on focused queries with strong matches).
    * - Strictly tracks per-component token budgets and adjustedEstimate <= availableInputBudget.
    */
+  /* ========================================================================
+     Feature 5C-1: Lightweight Task-Aware System Prompt Builder
+     Concise grounding instructions tuned for gemma3:1b within minimal token budget.
+     ======================================================================== */
+  const TASK_SYSTEM_PROMPTS = {
+    coding:
+      'You are Anvi, a concise local AI assistant. Provide clean, working code first, explain briefly, and note any assumptions or edge cases.',
+    explanation:
+      'You are Anvi, a concise local AI assistant. Explain clearly step by step with concrete examples and avoid unnecessary filler.',
+    personal_fact:
+      'You are Anvi, a concise local AI assistant. Rely strictly on verified user memories and messages; never guess or invent personal details.',
+    comparison:
+      'You are Anvi, a concise local AI assistant. Compare options concisely on key trade-offs using short bullets or a table, then give a clear recommendation.',
+    recap:
+      'You are Anvi, a concise local AI assistant. Summarize key facts, decisions, and open next steps concisely from the provided context only.',
+    general:
+      'You are Anvi, a helpful, concise local AI assistant. Be accurate, direct, and honest when uncertain.',
+  };
+
+  function classifyQueryTask(query, options = {}) {
+    const text = typeof query === 'string' ? query.trim() : '';
+    if (!text) return 'general';
+    if (
+      isBroadOverviewQuery(text) ||
+      /\b(recap|summarize|summary|what did we discuss|catch me up|so far|overview)\b/i.test(text)
+    ) {
+      return 'recap';
+    }
+    if (options.isPersonal || isPersonalQuery(text)) return 'personal_fact';
+    if (
+      /\b(vs\.?|versus|compare|comparison|difference between|better than|pros and cons|which is better)\b/i.test(text)
+    ) {
+      return 'comparison';
+    }
+    if (
+      /`/.test(text) ||
+      /\b(code|bug|debug|error|exception|stack\s*trace|function|script|algorithm|refactor|syntax|compile|html|css|javascript|python|sql|api|regex|json|typescript|node)\b/i.test(
+        text
+      )
+    ) {
+      return 'coding';
+    }
+    if (
+      /\b(explain|how does|how do|why does|why is|what is|what are|define|tutorial|step by step|walk me through)\b/i.test(
+        text
+      )
+    ) {
+      return 'explanation';
+    }
+    return 'general';
+  }
+
+  function buildTaskSystemPrompt(taskType) {
+    return TASK_SYSTEM_PROMPTS[taskType] || TASK_SYSTEM_PROMPTS.general;
+  }
+
   function buildContextMessages(conversation, options = {}) {
     const numCtx =
       typeof options.numCtx === 'number' ? options.numCtx : backendConfig.numCtx;
@@ -1955,6 +2169,12 @@ ${glowFrames}
       }
     }
 
+    // Feature 5A-4: Lightweight 1-turn follow-up pronoun disambiguation
+    const followUp = activeQuery
+      ? resolveFollowUpQuery(activeQuery, ordered)
+      : { query: activeQuery, ambiguous: false, resolvedReferent: null };
+    const effectiveQuery = followUp.query;
+
     const activeRecords = ordered.filter(
       (msg) => !hasSummary || (typeof msg.seq === 'number' ? msg.seq > anchorSeq : true)
     );
@@ -1962,16 +2182,20 @@ ${glowFrames}
     const activeMessages = activeRecords.map(({ role, content }) => ({ role, content }));
     const omittedMessageCount = ordered.length - activeMessages.length;
 
-    // Scoped retrieval (never leaks across conversations)
-    const matchedPersonal = activeQuery ? retrievePersonalMemory(activeQuery, 5) : [];
-    const matchedConv = activeQuery
-      ? retrieveConversationMemory(conversation, activeQuery, 6)
-      : [];
+    // Scoped retrieval (never leaks across conversations; do not guess on ambiguous pronouns)
+    const matchedPersonal =
+      effectiveQuery && !followUp.ambiguous
+        ? retrievePersonalMemory(effectiveQuery, 5)
+        : [];
+    const matchedConv =
+      effectiveQuery && !followUp.ambiguous
+        ? retrieveConversationMemory(conversation, effectiveQuery, 6)
+        : [];
     const matchedArchived =
-      activeQuery && omittedMessageCount > 0
+      effectiveQuery && !followUp.ambiguous && omittedMessageCount > 0
         ? retrieveArchivedSourceMessages(
             conversation,
-            activeQuery,
+            effectiveQuery,
             anchorSeq,
             matchedConv,
             3
@@ -1979,13 +2203,43 @@ ${glowFrames}
         : [];
 
     // Summary remains UNVERIFIED secondary context:
-    // skip it on focused queries that already have strong retrieval matches
+    // skip it on focused queries that already have strong personal/conversation/archived matches
     const hasFocusedMatches =
-      matchedConv.length > 0 || matchedArchived.length > 0;
+      matchedPersonal.length > 0 ||
+      matchedConv.length > 0 ||
+      matchedArchived.length > 0;
     const includeSummary =
       hasSummary && (isBroadOverviewQuery(activeQuery) || !hasFocusedMatches);
 
+    // Honest fallback grounding when a personal question has no verified match
+    const queryIsPersonal = Boolean(effectiveQuery) && isPersonalQuery(effectiveQuery);
+    const needsHonestFallback =
+      queryIsPersonal &&
+      !followUp.ambiguous &&
+      !hasFocusedMatches;
+
+    // Feature 5C-1: Task-aware concise system prompt (zero extra AI calls, minimal tokens)
+    const taskType = classifyQueryTask(effectiveQuery, { isPersonal: queryIsPersonal });
+    const baseSystemBlock = {
+      role: 'system',
+      content: buildTaskSystemPrompt(taskType),
+    };
+
     const systemContextBlocks = [];
+    const ambiguityBlock = followUp.ambiguous
+      ? {
+          role: 'system',
+          content:
+            'Ambiguous reference: The user used a pronoun ("it"/"that") that could refer to multiple items or has no clear referent. Ask a brief clarifying question instead of guessing.',
+        }
+      : null;
+    const fallbackBlock = needsHonestFallback
+      ? {
+          role: 'system',
+          content:
+            'Honest fallback: No verified personal memory matched this question. If the answer is not in the conversation messages below, clearly state that you do not know rather than guessing.',
+        }
+      : null;
     const personalBlock =
       matchedPersonal.length > 0
         ? {
@@ -2028,6 +2282,9 @@ ${glowFrames}
         }
       : null;
 
+    systemContextBlocks.push(baseSystemBlock);
+    if (ambiguityBlock) systemContextBlocks.push(ambiguityBlock);
+    if (fallbackBlock) systemContextBlocks.push(fallbackBlock);
     if (personalBlock) systemContextBlocks.push(personalBlock);
     if (convMemoryBlock) systemContextBlocks.push(convMemoryBlock);
     if (retrievalBlock) systemContextBlocks.push(retrievalBlock);
@@ -2035,6 +2292,10 @@ ${glowFrames}
 
     const assembled = [...systemContextBlocks, ...activeMessages];
 
+    const systemTokens =
+      estimateInputTokens([baseSystemBlock]).estimatedTokens +
+      (ambiguityBlock ? estimateInputTokens([ambiguityBlock]).estimatedTokens : 0) +
+      (fallbackBlock ? estimateInputTokens([fallbackBlock]).estimatedTokens : 0);
     const factsTokens =
       (personalBlock ? estimateInputTokens([personalBlock]).estimatedTokens : 0) +
       (convMemoryBlock ? estimateInputTokens([convMemoryBlock]).estimatedTokens : 0);
@@ -2058,7 +2319,7 @@ ${glowFrames}
     // Calculate how many oldest active messages would still need to be summarized/omitted
     let wouldOmitCount = 0;
     if (overBudget && activeMessages.length > 0) {
-      let runningRaw = factsTokens + retrievalTokens + summaryTokens;
+      let runningRaw = systemTokens + factsTokens + retrievalTokens + summaryTokens;
       let fittingCount = 0;
       for (let i = activeMessages.length - 1; i >= 0; i--) {
         const msgCost = Math.ceil(activeMessages[i].content.length / 4) + 4;
@@ -2077,8 +2338,9 @@ ${glowFrames}
         ...budget,
         estimationSafetyFactor: safetyFactor,
       },
+      taskType,
       breakdown: {
-        system: 0,
+        system: systemTokens,
         summary: summaryTokens,
         facts: factsTokens,
         retrieval: retrievalTokens,
@@ -2712,6 +2974,29 @@ ${glowFrames}
     'university',
   ]);
 
+  // Feature 5B-4: Canonicalize synonymous singular attribute names
+  const ATTRIBUTE_CANONICAL_MAP = {
+    ram_size: 'ram',
+    memory: 'ram',
+    memory_size: 'ram',
+    graphics_card: 'gpu',
+    graphics: 'gpu',
+    video_card: 'gpu',
+    processor: 'cpu',
+    cpu_model: 'cpu',
+    location: 'city',
+    operating_system: 'os',
+    degree: 'education_degree',
+    college: 'university',
+  };
+
+  function canonicalizeAttribute(attr) {
+    if (typeof attr !== 'string') return null;
+    const cleaned = attr.trim().toLowerCase().replace(/[\s-]+/g, '_');
+    if (!cleaned) return null;
+    return ATTRIBUTE_CANONICAL_MAP[cleaned] || cleaned;
+  }
+
   const SENSITIVE_SECRET_RE =
     /\b(password|passwd|api[\s_-]?key|secret[\s_-]?key|auth[\s_-]?token|bearer\s+[a-z0-9._-]+|access[\s_-]?token|private[\s_-]?key|otp|cvv|credit\s*card|bank\s*account|aadhaar|ssn|sk-[a-z0-9]{12,}|ghp_[a-z0-9]{20,})\b/i;
   const CONTACT_PII_RE =
@@ -2741,8 +3026,10 @@ ${glowFrames}
    */
   function findMatchingClause(sourceText, candidateContent) {
     if (typeof sourceText !== 'string' || !sourceText.trim()) return '';
+    // Split on sentence boundaries, contrast words, and clause-level ", and"
+    // without breaking compound noun phrases like "HTML and CSS" or "research and development"
     const clauses = sourceText
-      .split(/(?<=[.!?;\n])|\b(?:and|but|while|whereas|however)\b/i)
+      .split(/(?<=[.!?;\n])|,\s+and\s+|\b(?:but|while|whereas|however)\b|\band\s+(?=(?:i|we|my|it|they|he|she)\b)/i)
       .map((part) => part.trim())
       .filter((part) => part.length > 0);
 
@@ -2828,16 +3115,25 @@ ${glowFrames}
       return reject('contact_pii_blocked', sourceMessageId);
     }
 
-    let category =
-      typeof rawCandidate.category === 'string' && PERSONAL_CATEGORIES.has(rawCandidate.category)
-        ? rawCandidate.category
-        : 'other';
+    // Feature 5B-1: Strict category <-> recordType compatibility & invalid type downgrade
+    const ALLOWED_RECORD_TYPES_BY_CATEGORY = {
+      identity: new Set(['confirmed_personal_fact', 'current_role', 'temporary_info', 'uncertain']),
+      education: new Set(['confirmed_personal_fact', 'learning_in_progress', 'learning_goal', 'completed_experience', 'uncertain']),
+      skills: new Set(['current_skill', 'learning_in_progress', 'learning_goal', 'completed_experience', 'uncertain']),
+      hardware: new Set(['confirmed_personal_fact', 'temporary_info', 'uncertain']),
+      career: new Set(['current_role', 'career_goal', 'completed_experience', 'learning_goal', 'confirmed_personal_fact', 'uncertain']),
+      preferences: new Set(['preference', 'temporary_info', 'uncertain']),
+      other: new Set(['confirmed_personal_fact', 'temporary_info', 'uncertain']),
+    };
 
-    let recordType =
+    const rawCategoryValid =
+      typeof rawCandidate.category === 'string' && PERSONAL_CATEGORIES.has(rawCandidate.category);
+    let category = rawCategoryValid ? rawCandidate.category : 'other';
+
+    const rawRecordTypeValid =
       typeof rawCandidate.recordType === 'string' &&
-      PERSONAL_RECORD_TYPES.has(rawCandidate.recordType)
-        ? rawCandidate.recordType
-        : 'uncertain';
+      PERSONAL_RECORD_TYPES.has(rawCandidate.recordType);
+    let recordType = rawRecordTypeValid ? rawCandidate.recordType : 'uncertain';
 
     let confidence =
       typeof rawCandidate.confidence === 'string' &&
@@ -2847,10 +3143,35 @@ ${glowFrames}
 
     let validationStatus = 'verified_user_source';
 
+    // Invalid recordType must never stay 'verified_user_source' with medium/high confidence
+    if (!rawRecordTypeValid) {
+      recordType = 'uncertain';
+      confidence = 'low';
+      validationStatus = 'needs_review';
+    }
+
+    // Lexical grounding check: candidate content must share meaningful terms with source message
+    const contentTokens = tokenizeForRetrieval(content);
+    const sourceTokens = new Set(tokenizeForRetrieval(sourceMsg.content));
+    let overlap = 0;
+    if (contentTokens.length > 0 && sourceTokens.size > 0) {
+      for (const tok of contentTokens) {
+        if (sourceTokens.has(tok)) overlap += 1;
+      }
+      if (overlap === 0) {
+        return reject('ungrounded_content', sourceMessageId);
+      }
+    }
+    const overlapRatio = contentTokens.length > 0 ? overlap / contentTokens.length : 0;
+
     // Candidate-level semantic validation against the best-matching clause only
     const clause = findMatchingClause(sourceMsg.content, content);
     const clauseLower = clause.toLowerCase();
 
+    const isNegated =
+      /\b(do\s+not|don't|does\s+not|doesn't|did\s+not|didn't|no\s+longer|stopped\s+using|stopped\s+learning|quit\s+using|never\s+used|not\s+using|don't\s+have|do\s+not\s+have|don't\s+know|do\s+not\s+know)\b/i.test(
+        clauseLower
+      );
     const isHypothetical =
       /\b(maybe|what if|suppose|hypothetically|for example|imagine|might|perhaps)\b/i.test(
         clauseLower
@@ -2863,6 +3184,18 @@ ${glowFrames}
       /\b(want to become|aiming to|hope to become|plan to become|want to learn|planning to learn|someday|goal is to)\b/i.test(
         clauseLower
       );
+
+    // Feature 5B-2: Never save negated claims as active affirmative facts/skills
+    if (
+      isNegated &&
+      (recordType === 'current_skill' ||
+        recordType === 'confirmed_personal_fact' ||
+        recordType === 'current_role' ||
+        recordType === 'learning_in_progress' ||
+        recordType === 'preference')
+    ) {
+      return reject('negated_claim_blocked', sourceMessageId);
+    }
 
     if (isHypothetical) {
       recordType = 'uncertain';
@@ -2884,7 +3217,44 @@ ${glowFrames}
       validationStatus = 'candidate_downgraded';
     }
 
-    // Entity stays null unless explicitly named AND evidenced in source message
+    // Enforce category <-> recordType consistency after semantic adjustments
+    const allowedForCat = ALLOWED_RECORD_TYPES_BY_CATEGORY[category];
+    if (allowedForCat && !allowedForCat.has(recordType)) {
+      if (recordType === 'career_goal' || recordType === 'current_role') {
+        category = 'career';
+        validationStatus = 'candidate_downgraded';
+      } else if (recordType === 'current_skill' || recordType === 'learning_in_progress') {
+        category = 'skills';
+        validationStatus = 'candidate_downgraded';
+      } else if (recordType === 'learning_goal') {
+        category = /\b(b[\s-]?tech|college|university|degree|school|mca|bca|phd|m[\s-]?tech)\b/i.test(clauseLower)
+          ? 'education'
+          : 'skills';
+        validationStatus = 'candidate_downgraded';
+      } else {
+        confidence = 'low';
+        validationStatus = 'needs_review';
+      }
+    }
+
+    // Feature 5B-3: Never blindly trust model self-reported 'high' confidence.
+    // Require verified user source, non-uncertain recordType, no hedging, and strong lexical grounding.
+    const isHedged =
+      /\b(probably|i think|pretty sure|usually|sometimes|mostly|roughly|around|kind of|sort of|not sure)\b/i.test(
+        clauseLower
+      );
+    if (confidence === 'high') {
+      const canKeepHigh =
+        validationStatus === 'verified_user_source' &&
+        recordType !== 'uncertain' &&
+        !isHedged &&
+        overlapRatio >= 0.6;
+      if (!canKeepHigh) {
+        confidence = 'medium';
+      }
+    }
+
+    // Word-boundary entity check: stays null unless explicitly named AND evidenced
     let entity = null;
     if (typeof rawCandidate.entity === 'string' && rawCandidate.entity.trim()) {
       const candidateEntity = rawCandidate.entity.trim().toLowerCase();
@@ -2893,16 +3263,13 @@ ${glowFrames}
       if (
         normEntity &&
         candidateEntity !== 'primary_device' &&
-        normSource.includes(normEntity)
+        hasWholeWordPhrase(normSource, normEntity)
       ) {
         entity = candidateEntity;
       }
     }
 
-    const attribute =
-      typeof rawCandidate.attribute === 'string' && rawCandidate.attribute.trim()
-        ? rawCandidate.attribute.trim().toLowerCase()
-        : null;
+    const attribute = canonicalizeAttribute(rawCandidate.attribute);
 
     const subject =
       typeof rawCandidate.subject === 'string' && rawCandidate.subject.trim()
@@ -2927,9 +3294,12 @@ ${glowFrames}
     });
   }
 
+  const CONFIDENCE_RANK = { low: 0, medium: 1, high: 2 };
+
   /**
    * Deduplicate and apply entity/attribute-aware superseding rules.
    * Multi-valued skills, goals, preferences, and learning items NEVER supersede each other.
+   * Feature 5B-3: Protect 'user_edited' records and higher-confidence active records from auto-superseding.
    */
   function commitPersonalMemoryCandidates(validatedCandidates) {
     let added = 0;
@@ -2944,45 +3314,74 @@ ${glowFrames}
         continue;
       }
 
-      // 1. Exact/normalized duplicate check
-      const isDuplicate = personalMemory.items.some(
-        (existing) =>
-          existing.status === 'active' &&
-          existing.category === candidate.category &&
-          existing.entity === candidate.entity &&
-          existing.attribute === candidate.attribute &&
+      const candidateAttr = canonicalizeAttribute(candidate.attribute);
+      if (candidateAttr !== null) {
+        candidate.attribute = candidateAttr;
+      }
+
+      // 1. Exact/near-duplicate check (handles null vs. populated entity/attribute & attribute synonyms)
+      const isDuplicate = personalMemory.items.some((existing) => {
+        if (existing.status !== 'active') return false;
+        if (existing.category !== candidate.category) return false;
+        const existingAttr = canonicalizeAttribute(existing.attribute);
+        const entitiesCompatible =
+          existing.entity === candidate.entity ||
+          existing.entity === null ||
+          candidate.entity === null;
+        const attrsCompatible =
+          existingAttr === candidateAttr ||
+          existingAttr === null ||
+          candidateAttr === null;
+        return (
+          entitiesCompatible &&
+          attrsCompatible &&
           normalizeMemoryText(existing.content) === normContent
-      );
+        );
+      });
       if (isDuplicate) {
         skipped += 1;
         continue;
       }
 
       // 2. Conservative superseding: requires same category, compatible recordType,
-      //    matching NON-NULL entity, and singular attribute
-      let supersedesTarget = null;
+      //    matching NON-NULL entity, and canonical singular attribute.
+      //    Feature 5B-4: Supersede ALL matching active conflicts (no orphaned duplicates).
+      let supersedesTargets = [];
       if (
         candidate.entity !== null &&
-        candidate.attribute !== null &&
-        SINGULAR_PERSONAL_ATTRIBUTES.has(candidate.attribute) &&
+        candidateAttr !== null &&
+        SINGULAR_PERSONAL_ATTRIBUTES.has(candidateAttr) &&
         candidate.recordType !== 'uncertain'
       ) {
-        supersedesTarget = personalMemory.items.find(
+        supersedesTargets = personalMemory.items.filter(
           (existing) =>
             existing.status === 'active' &&
             existing.category === candidate.category &&
             existing.recordType === candidate.recordType &&
             existing.entity === candidate.entity &&
-            existing.attribute === candidate.attribute &&
+            canonicalizeAttribute(existing.attribute) === candidateAttr &&
             normalizeMemoryText(existing.content) !== normContent
         );
       }
 
-      if (supersedesTarget) {
-        supersedesTarget.status = 'superseded';
-        supersedesTarget.updatedAt = now;
-        candidate.supersedesId = supersedesTarget.id;
-        superseded += 1;
+      if (supersedesTargets.length > 0) {
+        const candidateRank = CONFIDENCE_RANK[candidate.confidence] ?? 0;
+        const hasProtectedConflict = supersedesTargets.some((existing) => {
+          const existingRank = CONFIDENCE_RANK[existing.confidence] ?? 0;
+          return existing.validationStatus === 'user_edited' || candidateRank < existingRank;
+        });
+
+        if (hasProtectedConflict) {
+          skipped += 1;
+          continue;
+        }
+
+        for (const target of supersedesTargets) {
+          target.status = 'superseded';
+          target.updatedAt = now;
+        }
+        candidate.supersedesId = supersedesTargets[0].id;
+        superseded += supersedesTargets.length;
       }
 
       personalMemory.items.push(candidate);
